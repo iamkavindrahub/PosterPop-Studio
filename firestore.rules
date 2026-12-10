@@ -1,0 +1,324 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Global Hardened Helpers
+    // -----------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'kavisingh417@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userProfileExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    // -----------------------------------------------------------------------
+    // Standalone Entity Validation Blueprints (Anti-Update-Gap)
+    // -----------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidOrderItem(item) {
+      return item is map
+        && item.keys().hasAll(['title', 'meta', 'qty', 'unitPrice'])
+        && item.keys().hasOnly(['title', 'meta', 'qty', 'unitPrice'])
+        && item.title is string && item.title.size() >= 1 && item.title.size() <= 180
+        && item.meta is string && item.meta.size() >= 1 && item.meta.size() <= 240
+        && item.qty is number && item.qty >= 1 && item.qty <= 500
+        && item.unitPrice is number && item.unitPrice >= 1 && item.unitPrice <= 500000;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'userId', 'orderNumber', 'customerName', 'customerPhone', 'region',
+          'paymentMethod', 'paymentStatus', 'paymentRef', 'status', 'items',
+          'subtotal', 'shippingCost', 'totalPayable', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'orderNumber', 'customerName', 'customerPhone', 'region',
+          'paymentMethod', 'paymentStatus', 'paymentRef', 'status', 'items',
+          'subtotal', 'shippingCost', 'totalPayable', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 40
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 10 && data.customerPhone.size() <= 20
+        && data.region in ['mp', 'india']
+        && data.paymentMethod in ['razorpay', 'upi', 'cod']
+        && data.paymentStatus in ['pending', 'paid', 'cod_due', 'refunded']
+        && data.paymentRef is string && data.paymentRef.size() <= 120
+        && data.status in ['pending', 'slicing', 'printing', 'shipped', 'delivered', 'cancelled']
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+        && isValidOrderItem(data.items[0])
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 5000000
+        && data.shippingCost is number && data.shippingCost >= 0 && data.shippingCost <= 50000
+        && data.totalPayable is number && data.totalPayable >= 1 && data.totalPayable <= 5050000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidManualBox(box) {
+      return box is map
+        && box.keys().hasAll(['x', 'y', 'z'])
+        && box.keys().hasOnly(['x', 'y', 'z'])
+        && box.x is number && box.x >= 5 && box.x <= 256
+        && box.y is number && box.y >= 5 && box.y <= 256
+        && box.z is number && box.z >= 2 && box.z <= 256;
+    }
+
+    function isValidQuote(data) {
+      return data.keys().hasAll([
+          'userId', 'quoteNumber', 'fileName', 'material', 'materialType',
+          'filamentName', 'filamentColor', 'dimsText', 'quantity', 'totalQuoteINR',
+          'modelKey', 'printSmoothness', 'partStrength', 'fileUnit', 'partScalePct', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'quoteNumber', 'fileName', 'material', 'materialType',
+          'filamentName', 'filamentColor', 'dimsText', 'quantity', 'totalQuoteINR',
+          'modelKey', 'printSmoothness', 'partStrength', 'fileUnit', 'partScalePct',
+          'manualBoxDims', 'createdAt'
+        ])
+        && isValidId(data.userId)
+        && data.quoteNumber is string && data.quoteNumber.size() >= 4 && data.quoteNumber.size() <= 40
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.material is string && data.material.size() >= 2 && data.material.size() <= 20
+        && data.materialType in ['pla', 'petg', 'abs', 'tpu']
+        && data.filamentName is string && data.filamentName.size() >= 1 && data.filamentName.size() <= 60
+        && data.filamentColor is string && data.filamentColor.size() >= 4 && data.filamentColor.size() <= 16
+        && data.dimsText is string && data.dimsText.size() >= 3 && data.dimsText.size() <= 80
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 500
+        && data.totalQuoteINR is number && data.totalQuoteINR >= 1 && data.totalQuoteINR <= 5000000
+        && data.modelKey in ['tsuba', 'drone', 'enclosure', 'organizer', 'stand']
+        && data.printSmoothness in ['standard', 'extra']
+        && data.partStrength in ['standard', 'strong', 'solid']
+        && data.fileUnit in ['mm', 'cm', 'inch', 'm']
+        && data.partScalePct is number && data.partScalePct >= 10 && data.partScalePct <= 400
+        && (!('manualBoxDims' in data) || isValidManualBox(data.manualBoxDims))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInquiry(data) {
+      return data.keys().hasAll([
+          'userId', 'inquiryNumber', 'name', 'contact', 'topic',
+          'message', 'status', 'adminNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'inquiryNumber', 'name', 'contact', 'topic',
+          'message', 'status', 'adminNotes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.inquiryNumber is string && data.inquiryNumber.size() >= 4 && data.inquiryNumber.size() <= 40
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.contact is string && data.contact.size() >= 4 && data.contact.size() <= 120
+        && data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 80
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 2000
+        && data.status in ['open', 'replied', 'closed']
+        && data.adminNotes is string && data.adminNotes.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogOverride(data) {
+      return data.keys().hasAll(['posterId', 'inStock', 'featured', 'updatedAt'])
+        && data.keys().hasOnly(['posterId', 'inStock', 'featured', 'updatedAt'])
+        && isValidId(data.posterId)
+        && data.inStock is bool
+        && data.featured is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------------
+    // Collection Rules
+    // -----------------------------------------------------------------------
+
+    // Private User Profiles (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Admin Registry
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().grantedAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Customer Orders
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().paymentStatus in ['pending', 'paid', 'cod_due']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userProfileExists(request.auth.uid);
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == existing().userId
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentRef', 'updatedAt'])) ||
+          (
+            existing().userId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Saved 3D Print Quotes (immutable snapshots)
+    match /quotes/{quoteId} {
+      allow get: if isSignedIn() && isValidId(quoteId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(quoteId)
+        && isValidQuote(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && userProfileExists(request.auth.uid);
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(quoteId)
+        && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // Customer Studio Inquiries
+    match /inquiries/{inquiryId} {
+      allow get: if isSignedIn() && isValidId(inquiryId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && isValidInquiry(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().adminNotes == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userProfileExists(request.auth.uid);
+      allow update: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && isValidInquiry(incoming())
+        && incoming().userId == existing().userId
+        && incoming().inquiryNumber == existing().inquiryNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt'])) ||
+          (
+            existing().userId == request.auth.uid
+            && existing().status == 'open'
+            && incoming().status == 'closed'
+            && incoming().adminNotes == existing().adminNotes
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // Public Poster Catalog Overrides (non-PII, admin managed)
+    match /catalog/{posterId} {
+      allow get: if isValidId(posterId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(posterId)
+        && isValidCatalogOverride(incoming())
+        && incoming().posterId == posterId
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(posterId)
+        && isValidCatalogOverride(incoming())
+        && incoming().posterId == existing().posterId
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(posterId) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "PosterPop Studio",
+  "description": "Original katana blueprints, samurai art prints on 300 GSM matte paper, and custom FDM 3D printing quote studio in Gwalior.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
